@@ -53,13 +53,17 @@ jobs:
             --dart-define=DANDANAPI_KEY=$env:DANDANAPI_KEY
 
       - name: 代码签名（有证书 secret 才执行）
-        if: ${{ secrets.SIGNING_PFX_BASE64 != '' }}
+        # secrets 上下文不能出现在 if 里，先导入 env 再判断
+        if: env.SIGNING_PFX_BASE64 != ''
         shell: pwsh
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+          SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
         run: |
           $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String('${{ secrets.SIGNING_PFX_BASE64 }}'))
-          $pwd = ConvertTo-SecureString -String '${{ secrets.SIGNING_PFX_PASSWORD }}' -Force -AsPlainText
-          $cert = (Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password $pwd)[0]
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+          $pfxPwd = ConvertTo-SecureString -String $env:SIGNING_PFX_PASSWORD -Force -AsPlainText
+          $cert = (Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password $pfxPwd)[0]
           $release = 'build\windows\x64\runner\Release'
           Get-ChildItem $release -Filter *.exe | ForEach-Object {
             $r = Set-AuthenticodeSignature -FilePath $_.FullName -Certificate $cert `
