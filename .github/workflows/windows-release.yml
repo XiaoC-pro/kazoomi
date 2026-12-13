@@ -1,0 +1,99 @@
+name: Windows Release
+
+# 打 tag（kazoomi-a1 / a2 / a3 …）即出 Windows 便携版；
+# 也可以在 Actions 页面手动 Run workflow 指定版本号。
+on:
+  push:
+    tags:
+      - 'kazoomi-a*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（例如 kazoomi-a3）'
+        required: true
+        default: 'kazoomi-a3'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    env:
+      # 弹幕（DanDanPlay）与番剧镜像（api.kazumi.fyi）的构建期凭证。
+      # 在仓库 Settings → Secrets and variables → Actions 里配置；
+      # 不配置也能构建，只是弹幕与镜像搜索不可用（应用会提示、并自动回退到直连）。
+      KAZUMI_APPID: ${{ secrets.KAZUMI_APPID }}
+      KAZUMI_KEY: ${{ secrets.KAZUMI_KEY }}
+      DANDANAPI_APPID: ${{ secrets.DANDANAPI_APPID }}
+      DANDANAPI_KEY: ${{ secrets.DANDANAPI_KEY }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter 环境信息
+        run: |
+          flutter --version
+          flutter config --enable-windows-desktop
+
+      - name: 拉依赖
+        run: flutter pub get
+
+      - name: 构建 Windows release
+        run: |
+          flutter build windows --release `
+            --dart-define=KAZUMI_APPID=$env:KAZUMI_APPID `
+            --dart-define=KAZUMI_KEY=$env:KAZUMI_KEY `
+            --dart-define=DANDANAPI_APPID=$env:DANDANAPI_APPID `
+            --dart-define=DANDANAPI_KEY=$env:DANDANAPI_KEY
+
+      - name: 代码签名（有证书 secret 才执行）
+        if: ${{ secrets.SIGNING_PFX_BASE64 != '' }}
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String('${{ secrets.SIGNING_PFX_BASE64 }}'))
+          $pwd = ConvertTo-SecureString -String '${{ secrets.SIGNING_PFX_PASSWORD }}' -Force -AsPlainText
+          $cert = (Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password $pwd)[0]
+          $release = 'build\windows\x64\runner\Release'
+          Get-ChildItem $release -Filter *.exe | ForEach-Object {
+            $r = Set-AuthenticodeSignature -FilePath $_.FullName -Certificate $cert `
+                   -TimestampServer 'http://timestamp.digicert.com' -HashAlgorithm SHA256
+            Write-Host "$($_.Name) -> $($r.Status)"
+          }
+
+      - name: 打包便携版
+        shell: pwsh
+        run: |
+          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.version }}' } else { '${{ github.ref_name }}' }
+          $release = 'build\windows\x64\runner\Release'
+          $out = "kazoomi-$tag-windows-x64.zip"
+          Compress-Archive -Path "$release\*" -DestinationPath $out -CompressionLevel Optimal
+          "ASSET=$out" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "TAG=$tag"   | Out-File -FilePath $env:GITHUB_ENV -Append
+          Get-Item $out | Select-Object Name, Length
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: kazoomi-windows-x64
+          path: ${{ env.ASSET }}
+
+      - name: 发布 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TAG }}
+          body: |
+            kazoomi ${{ env.TAG }} · Windows x64 便携版
+
+            - 基于 Kazumi 的 fork，内置「一起看」（SyncPlay）同步观看 + 弹幕聊天
+            - 解压后直接运行 `kazoomi.exe`，无需安装
+
+            版本 `${{ env.TAG }}`
+          files: ${{ env.ASSET }}
