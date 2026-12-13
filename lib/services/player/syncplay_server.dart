@@ -599,7 +599,12 @@ class HostedSyncplayServer {
         'ping': {
           'clientRtt': 0.0,
           'serverRtt': 0.0,
-          'clientLatencyCalculation': client.lastLatencyCalculation,
+          // Only echo a timestamp we actually received from this client. A
+          // placeholder 0 makes the client compute an epoch-sized RTT, which
+          // turns its forward-delay correction into hours and seeks straight to
+          // the end of the episode.
+          if (client.lastLatencyCalculation > 0)
+            'clientLatencyCalculation': client.lastLatencyCalculation,
           'latencyCalculation': now.millisecondsSinceEpoch / 1000.0,
         },
         'playstate': {

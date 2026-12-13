@@ -327,22 +327,25 @@ abstract class _PlayerSyncPlayController with Store {
               }
             }
           }
-          if ((((playerPosition().inMilliseconds -
-                              (message['calculatedPositon'].toDouble() * 1000)
-                                  .toInt())
-                          .abs() >
-                      700) ||
+          final int totalMs = duration().inMilliseconds;
+          final int rawTargetMs =
+              (message['calculatedPositon'].toDouble() * 1000).toInt();
+          // Never trust an out-of-range target: a corrupt forward delay used to
+          // seek past the end of the episode, which auto-advanced to the next
+          // one and looked like the progress bar being dragged to the end.
+          final int targetMs =
+              rawTargetMs < 0 ? 0 : (rawTargetMs > totalMs ? totalMs : rawTargetMs);
+          if ((((playerPosition().inMilliseconds - targetMs).abs() > 700) ||
                   message['doSeek']) &&
-              duration().inMilliseconds > 0) {
+              totalMs > 0 &&
+              // A room that has not reported a position yet (fresh host room,
+              // paused at 0) must not drag an already-playing local episode
+              // back to the beginning.
+              !(rawTargetMs <= 0 && !(message['doSeek'] ?? false))) {
             KazumiLogger().i(
-                'SyncPlay: correcting drift ${(playerPosition().inMilliseconds - (message['calculatedPositon'].toDouble() * 1000).toInt())}ms');
+                'SyncPlay: correcting drift ${playerPosition().inMilliseconds - targetMs}ms (raw ${rawTargetMs}ms of $totalMs ms)');
             _lastRemoteApplyAt = DateTime.now();
-            seek(
-                Duration(
-                    milliseconds:
-                        (message['calculatedPositon'].toDouble() * 1000)
-                            .toInt()),
-                enableSync: false);
+            seek(Duration(milliseconds: targetMs), enableSync: false);
           }
         },
       );

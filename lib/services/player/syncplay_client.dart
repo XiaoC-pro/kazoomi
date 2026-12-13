@@ -941,13 +941,18 @@ class SyncplayClient {
 
   void _updateClientRttAndFd(double? timestamp, double senderRtt) {
     if (timestamp == null) return;
+    // A missing/zeroed timestamp (server never saw ours) yields an epoch-sized
+    // "RTT"; the derived forward delay then becomes hours and every State would
+    // seek to the end of the episode. Ignore anything outside a plausible LAN /
+    // internet round trip.
+    if (timestamp <= 0) return;
 
     // Calculate RTT: current time minus the passed timestamp
     double newClientRtt =
         DateTime.now().millisecondsSinceEpoch / 1000.0 - timestamp;
 
     // If the new RTT is less than 0, it means the server is not responding
-    if (newClientRtt < 0 || senderRtt < 0) return;
+    if (newClientRtt < 0 || newClientRtt > 10 || senderRtt < 0) return;
     _clientRtt = newClientRtt;
 
     // If it's the first time calculating, initialize the average RTT
@@ -958,12 +963,19 @@ class SyncplayClient {
     // Use moving average to update RTT, smooth the delay data
     _avrRtt = _avrRtt * _pingMovingAverageWeight +
         _clientRtt * (1 - _pingMovingAverageWeight);
+    if (_avrRtt > 10) {
+      _avrRtt = 10;
+    }
 
     // Calculate the forward delay based on the sender's RTT
     if (senderRtt < _clientRtt) {
       _fd = _avrRtt / 2 + (_clientRtt - senderRtt);
     } else {
       _fd = _avrRtt / 2;
+    }
+    // Half a second of latency is already the worst case worth compensating.
+    if (_fd > 0.5) {
+      _fd = 0.5;
     }
   }
 }
