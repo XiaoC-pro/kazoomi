@@ -638,6 +638,16 @@ class SyncplayClient {
             _clientIgnoringOnTheFly = 0;
           }
         }
+      } else {
+        // kazoomi fix: a server that does not echo `ignoringOnTheFly` (the
+        // bundled host server, and any minimal Syncplay implementation) never
+        // acknowledges our own state pushes. Upstream left the counter set
+        // forever in that case, so after one local play/pause/seek the client
+        // silently stopped applying every remote position - which looks like
+        // "一起看完全不同步" and never recovers. Treat a State without the
+        // field as acknowledged so remote sync keeps working.
+        _clientIgnoringOnTheFly = 0;
+        _serverIgnoringOnTheFly = 0;
       }
       if (_clientIgnoringOnTheFly == 0) {
         _currentPositon = (json['State']['playstate']['paused'] ?? true)

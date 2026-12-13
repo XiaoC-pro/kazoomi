@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import 'package:kazumi/bean/widget/loading_indicator.dart';
 import 'package:kazumi/bean/widget/tonal_card.dart';
 import 'package:kazumi/pages/player/controller/player_syncplay_controller.dart';
 import 'package:kazumi/pages/player/player_controller.dart';
+import 'package:kazumi/services/logging/logger.dart';
 import 'package:kazumi/services/player/syncplay_endpoint.dart';
 import 'package:kazumi/services/storage/storage.dart';
 
@@ -73,6 +75,8 @@ class PlayerWatchPartyPanelState extends State<PlayerWatchPartyPanel> {
   bool _hostMode = false;
   bool _startingHost = false;
   String? _hostEndpoint;
+  bool _probingHost = false;
+  String? _probeResult;
 
   PlayerSyncPlayController get _syncplay => widget.playerController.syncplay;
 
@@ -214,6 +218,58 @@ class PlayerWatchPartyPanelState extends State<PlayerWatchPartyPanel> {
       return;
     }
     KazumiDialog.showToast(message: '本机房间已就绪 $endpoint');
+  }
+
+  /// Tries a TCP connect to the address we just advertised. A closed port here
+  /// is the usual reason the other side reports "远程计算机拒绝网络连接".
+  Future<void> _probeHost() async {
+    final String? endpoint = _hostEndpoint;
+    if (endpoint == null) {
+      return;
+    }
+    final SyncPlayEndPoint? parsed = parseSyncPlayEndPoint(endpoint);
+    if (parsed == null) {
+      return;
+    }
+    setState(() {
+      _probingHost = true;
+      _probeResult = null;
+    });
+    Socket? socket;
+    try {
+      socket = await Socket.connect(
+        parsed.host,
+        parsed.port,
+        timeout: const Duration(seconds: 2),
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _probeResult = '端口可达 ✓ $endpoint';
+        _probingHost = false;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _probeResult = '连不上 $endpoint，先放行防火墙/关闭代理再试';
+        _probingHost = false;
+      });
+      KazumiLogger().w('SyncPlay: host port probe failed', error: error);
+    } finally {
+      socket?.destroy();
+    }
+  }
+
+  Future<void> _copyInvite() async {
+    final String room = _roomController.text.trim();
+    final String endpoint = _hostMode ? (_hostEndpoint ?? '') : _endpoint;
+    if (room.isEmpty || endpoint.isEmpty) {
+      return;
+    }
+    await _copy('kazoomi 一起看｜房间号 $room｜同步服务器 $endpoint');
   }
 
   String? _validateRoom(String value) {
@@ -416,6 +472,32 @@ class PlayerWatchPartyPanelState extends State<PlayerWatchPartyPanel> {
                         style: theme.textTheme.bodySmall
                             ?.copyWith(color: colors.onSurfaceVariant),
                       ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          TextButton.icon(
+                            onPressed: _copyInvite,
+                            icon: const Icon(Icons.share_rounded, size: 18),
+                            label: const Text('复制邀请'),
+                          ),
+                          const SizedBox(width: 4),
+                          TextButton.icon(
+                            onPressed: _probingHost ? null : _probeHost,
+                            icon: _probingHost
+                                ? const SizedBox.square(
+                                    dimension: 16, child: LoadingIndicator())
+                                : const Icon(Icons.wifi_tethering_rounded,
+                                    size: 18),
+                            label: const Text('自检端口'),
+                          ),
+                        ],
+                      ),
+                      if (_probeResult != null)
+                        Text(
+                          _probeResult!,
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: colors.onSurfaceVariant),
+                        ),
                     ],
                   ),
                 ),

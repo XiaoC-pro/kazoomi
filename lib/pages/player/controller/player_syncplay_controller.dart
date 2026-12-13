@@ -329,9 +329,11 @@ abstract class _PlayerSyncPlayController with Store {
                               (message['calculatedPositon'].toDouble() * 1000)
                                   .toInt())
                           .abs() >
-                      1000) ||
+                      700) ||
                   message['doSeek']) &&
               duration().inMilliseconds > 0) {
+        KazumiLogger().i(
+            'SyncPlay: correcting drift ${(playerPosition().inMilliseconds - (message['calculatedPositon'].toDouble() * 1000).toInt())}ms');
             seek(
                 Duration(
                     milliseconds:
@@ -348,6 +350,7 @@ abstract class _PlayerSyncPlayController with Store {
       }
       syncplayRoom = room;
       _setMembers([username]);
+      _startStateTicker(session, client);
     } catch (e) {
       KazumiLogger().e('SyncPlay: error', error: e);
       if (!_isCurrentConnection(session, client)) {
@@ -364,6 +367,34 @@ abstract class _PlayerSyncPlayController with Store {
         duration: const Duration(seconds: 5),
       );
     }
+  }
+
+  Timer? _stateTicker;
+
+  /// Pushes the *local* playback position to the room once a second while
+  /// playing. Upstream only echoed the room position back on every incoming
+  /// State, so a client whose own player drifted (buffering, slow seek) never
+  /// told anyone: the room clock stayed self-consistent and the two screens
+  /// could sit tens of seconds apart. Reporting the real position lets both the
+  /// bundled server and a public Syncplay server correct us.
+  void _startStateTicker(AsyncSession session, SyncplayClient client) {
+    _stateTicker?.cancel();
+    _stateTicker = Timer.periodic(const Duration(milliseconds: 1000), (timer) {
+      if (!_isCurrentConnection(session, client)) {
+        timer.cancel();
+        return;
+      }
+      if (!playing()) {
+        return;
+      }
+      setCurrentPosition();
+      _runBestEffortSync(client.sendSyncPlaySyncRequest);
+    });
+  }
+
+  void _stopStateTicker() {
+    _stateTicker?.cancel();
+    _stateTicker = null;
   }
 
   bool _isCurrentConnection(AsyncSession session, SyncplayClient client) {
@@ -430,6 +461,7 @@ abstract class _PlayerSyncPlayController with Store {
 
   @action
   Future<void> exitRoom() async {
+    _stopStateTicker();
     _connectionSessions.cancel();
     final controller = syncplayController;
     syncplayController = null;
@@ -444,6 +476,7 @@ abstract class _PlayerSyncPlayController with Store {
   }
 
   Future<void> dispose() async {
+    _stopStateTicker();
     _connectionSessions.close();
     await exitRoom();
     await _chatStreamController.close();

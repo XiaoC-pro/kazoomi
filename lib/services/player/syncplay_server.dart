@@ -80,6 +80,7 @@ class _HostedClient {
   String roomName = '';
   bool joined = false;
   double lastLatencyCalculation = 0;
+  DateTime? lastStateAt;
   String buffer = '';
 
   bool get isInRoom => username.isNotEmpty && roomName.isNotEmpty && joined;
@@ -494,6 +495,7 @@ class HostedSyncplayServer {
     if (playstate is! Map) {
       return;
     }
+    client.lastStateAt = DateTime.now();
     final double position = (playstate['position'] as num?)?.toDouble() ?? 0;
     final bool paused = playstate['paused'] as bool? ?? true;
     final bool doSeek = playstate['doSeek'] as bool? ?? false;
@@ -523,7 +525,13 @@ class HostedSyncplayServer {
         if (client.roomName != room.name || !client.joined) {
           continue;
         }
-        client.send(_stateMessage(room, client, now));
+        // A member that stopped reporting (paused locally, stalled, just
+        // joined) gets a forced seek so it lands back on the room clock
+        // instead of drifting away silently.
+        final DateTime? last = client.lastStateAt;
+        final bool silent =
+            last == null || now.difference(last).inMilliseconds > 2500;
+        client.send(_stateMessage(room, client, now, doSeek: silent));
       }
     }
   }
