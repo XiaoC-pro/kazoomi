@@ -1,7 +1,7 @@
 name: kazumi
 description: "kazoomi - kazumi 整合了 Syncplay「一起看」的 fork，由 deepseek 制作。"
 publish_to: "none"
-version: 1.0.0-b1+5
+version: 1.0.0-b2+6
 
 environment:
   sdk: ">=3.10.0 <4.0.0"

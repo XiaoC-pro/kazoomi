@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:kazumi/modules/danmaku/danmaku_module.dart';
@@ -12,6 +10,10 @@ import 'package:kazumi/utils/http_headers.dart';
 /// Why: DanDanPlay needs build-time credentials (AppId + AppSecret) that a
 /// self-built fork does not have. Bilibili's public endpoints need no key, so
 /// they serve as a fallback danmaku source: search -> episodes -> cid -> xml.
+///
+/// Bilibili risk control answers `412` when the client has no `buvid3` cookie
+/// or fires requests back to back, so this client bootstraps a cookie from the
+/// main site once, paces its calls and retries a `412` after a short delay.
 class BiliSeason {
   final int seasonId;
   final String title;
@@ -46,11 +48,19 @@ class BilibiliDanmakuApi {
       'https://api.bilibili.com/pgc/view/web/season';
   static const String _commentHost = 'https://comment.bilibili.com';
 
-  static Map<String, dynamic> _headers() => {
-        'user-agent': getRandomUA(),
-        'referer': _referer,
-        'origin': 'https://www.bilibili.com',
-      };
+  static String _cookie = '';
+  static int _lastCallMs = 0;
+
+  static Map<String, dynamic> _headers() {
+    final headers = <String, dynamic>{
+      'user-agent': getRandomUA(),
+      'referer': _referer,
+    };
+    if (_cookie.isNotEmpty) {
+      headers['cookie'] = _cookie;
+    }
+    return headers;
+  }
 
   static NetworkException _wrap(Object e, String what) => NetworkException(
         type: NetworkExceptionType.connectionError,
@@ -58,52 +68,162 @@ class BilibiliDanmakuApi {
         rawError: e,
       );
 
-  /// Search bangumi seasons by title.
+  /// Pulls `buvid3` / `buvid4` from the main site; without it the API answers 412.
+  static Future<void> _ensureCookie() async {
+    if (_cookie.isNotEmpty) {
+      return;
+    }
+    try {
+      final resp = await DioFactory.pluginDio.get(
+        _referer,
+        options: Options(
+          headers: {
+            'user-agent': getRandomUA(),
+            'accept':
+                'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+          },
+          responseType: ResponseType.plain,
+          validateStatus: (_) => true,
+          followRedirects: true,
+        ),
+      );
+      final raw = resp.headers['set-cookie'];
+      final cookies = <String>[];
+      if (raw != null) {
+        for (final item in raw) {
+          final pair = item.split(';').first.trim();
+          if (pair.startsWith('buvid3=') || pair.startsWith('buvid4=')) {
+            cookies.add(pair);
+          }
+        }
+      }
+      if (cookies.isNotEmpty) {
+        _cookie = cookies.join('; ');
+      }
+    } catch (_) {
+      // A cookie is nice to have, never fatal.
+    }
+  }
+
+  static Future<void> _pace() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final wait = 250 - (now - _lastCallMs);
+    if (wait > 0) {
+      await Future<void>.delayed(Duration(milliseconds: wait));
+    }
+    _lastCallMs = DateTime.now().millisecondsSinceEpoch;
+  }
+
+  /// GET with a `412` retry (risk control usually clears after a short pause).
+  static Future<Response<dynamic>> _get(
+    String url, {
+    Map<String, dynamic>? query,
+    ResponseType responseType = ResponseType.json,
+  }) async {
+    await _ensureCookie();
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      await _pace();
+      try {
+        final resp = await DioFactory.pluginDio.get(
+          url,
+          queryParameters: query,
+          options: Options(
+            headers: _headers(),
+            responseType: responseType,
+            validateStatus: (_) => true,
+          ),
+        );
+        final status = resp.statusCode ?? 0;
+        if (status == 412) {
+          _cookie = '';
+          await _ensureCookie();
+          await Future<void>.delayed(Duration(milliseconds: 600 + attempt * 800));
+          continue;
+        }
+        if (status < 200 || status >= 300) {
+          throw DioException(
+            requestOptions: resp.requestOptions,
+            response: resp,
+            message: 'HTTP $status',
+          );
+        }
+        return resp;
+      } on DioException catch (e) {
+        lastError = e;
+        await Future<void>.delayed(Duration(milliseconds: 400 + attempt * 600));
+      }
+    }
+    throw lastError ?? 'bilibili request failed';
+  }
+
+  /// Search bangumi seasons by title. Tries the raw title first, then a
+  /// punctuation-stripped variant (`孤独摇滚！` -> `孤独摇滚`).
   static Future<List<BiliSeason>> searchSeason(String keyword) async {
+    final candidates = _keywordVariants(keyword);
+    for (final candidate in candidates) {
+      try {
+        final seasons = await _searchOnce(candidate);
+        if (seasons.isNotEmpty) {
+          return seasons;
+        }
+      } on DioException catch (e) {
+        throw _wrap(e, 'bilibili season search failed');
+      }
+    }
+    return const [];
+  }
+
+  static List<String> _keywordVariants(String keyword) {
     final trimmed = keyword.trim();
     if (trimmed.isEmpty) {
       return const [];
     }
-    try {
-      final resp = await DioFactory.pluginDio.get(
-        _searchApi,
-        queryParameters: {
-          'search_type': 'media_bangumi',
-          'keyword': trimmed,
-        },
-        options: Options(headers: _headers()),
-      );
-      final data = resp.data;
-      if (data is! Map || data['code'] != 0) {
-        return const [];
-      }
-      final results =
-          (data['data'] is Map ? data['data']['result'] : null) as List?;
-      if (results == null || results.isEmpty) {
-        return const [];
-      }
-      return results.whereType<Map>().map((e) {
-        final rawSeasonId = e['season_id'] ?? e['pgc_season_id'] ?? 0;
-        return BiliSeason(
-          seasonId: rawSeasonId is int
-              ? rawSeasonId
-              : int.tryParse('$rawSeasonId') ?? 0,
-          title: _stripTags('${e['title'] ?? ''}'),
-          episodeCount: int.tryParse('${e['ep_size'] ?? 0}') ?? 0,
-        );
-      }).where((e) => e.seasonId != 0).toList();
-    } on DioException catch (e) {
-      throw _wrap(e, 'bilibili season search failed');
+    final variants = <String>{trimmed};
+    // Drop bracketed suffixes such as `孤独摇滚！Re:` / `（第2季）`.
+    var stripped = trimmed.replaceAll(RegExp(r'[！!～~].*$'), '').trim();
+    stripped = stripped.replaceAll(RegExp(r'[（(【\[].*?[）)】\]]'), '').trim();
+    if (stripped.isNotEmpty) {
+      variants.add(stripped);
     }
+    return variants.toList();
+  }
+
+  static Future<List<BiliSeason>> _searchOnce(String keyword) async {
+    final resp = await _get(
+      _searchApi,
+      query: {
+        'search_type': 'media_bangumi',
+        'keyword': keyword,
+      },
+    );
+    final data = resp.data;
+    if (data is! Map || data['code'] != 0) {
+      return const [];
+    }
+    final results =
+        (data['data'] is Map ? data['data']['result'] : null) as List?;
+    if (results == null || results.isEmpty) {
+      return const [];
+    }
+    return results.whereType<Map>().map((e) {
+      final rawSeasonId = e['season_id'] ?? e['pgc_season_id'] ?? 0;
+      return BiliSeason(
+        seasonId:
+            rawSeasonId is int ? rawSeasonId : int.tryParse('$rawSeasonId') ?? 0,
+        title: _stripTags('${e['title'] ?? ''}'),
+        episodeCount: int.tryParse('${e['ep_size'] ?? 0}') ?? 0,
+      );
+    }).where((e) => e.seasonId != 0).toList();
   }
 
   /// Fetch every episode of a season, each carrying the cid needed for danmaku.
   static Future<List<BiliEpisode>> seasonEpisodes(int seasonId) async {
     try {
-      final resp = await DioFactory.pluginDio.get(
+      final resp = await _get(
         _seasonApi,
-        queryParameters: {'season_id': seasonId},
-        options: Options(headers: _headers()),
+        query: {'season_id': seasonId},
       );
       final data = resp.data;
       if (data is! Map || data['code'] != 0) {
@@ -130,12 +250,9 @@ class BilibiliDanmakuApi {
   /// Pull the danmaku xml of one cid and convert it into DanmakuEntry list.
   static Future<List<DanmakuEntry>> danmakuByCid(int cid) async {
     try {
-      final resp = await DioFactory.pluginDio.get(
+      final resp = await _get(
         '$_commentHost/$cid.xml',
-        options: Options(
-          headers: _headers(),
-          responseType: ResponseType.plain,
-        ),
+        responseType: ResponseType.plain,
       );
       final xml = resp.data;
       if (xml is! String || xml.isEmpty) {
