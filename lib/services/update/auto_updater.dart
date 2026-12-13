@@ -174,9 +174,7 @@ class AutoUpdater {
       // kazoomi 自己的 Release 是唯一权威版本源。
       final raw = await _downloadClient.getPlain(ApiEndpoints.latestApp);
       final decoded = json.decode(raw);
-      if (decoded is Map) {
-        data = Map<String, dynamic>.from(decoded);
-      }
+      data = _pickRelease(decoded);
     } catch (_) {
       data = null;
     }
@@ -184,12 +182,27 @@ class AutoUpdater {
       // GitHub 直连失败时再退回镜像，但镜像版本号可能不是 kazoomi 的。
       final raw = await _downloadClient.getPlain(ApiEndpoints.latestAppMirror);
       final decoded = json.decode(raw);
-      if (decoded is! Map) {
-        throw Exception('Invalid update response');
-      }
-      data = Map<String, dynamic>.from(decoded);
+      data = _pickRelease(decoded);
+    }
+    if (data == null) {
+      throw Exception('Invalid update response');
     }
     return data;
+  }
+
+  /// 列表接口返回数组，镜像接口返回单个对象，这里统一成一条 Release。
+  Map<String, dynamic>? _pickRelease(dynamic decoded) {
+    if (decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    if (decoded is List) {
+      for (final item in decoded) {
+        if (item is Map && item['draft'] != true && item['tag_name'] != null) {
+          return Map<String, dynamic>.from(item);
+        }
+      }
+    }
+    return null;
   }
 
   Future<void> autoCheckForUpdates() async {

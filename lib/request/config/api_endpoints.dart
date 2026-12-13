@@ -36,8 +36,10 @@ class ApiEndpoints {
       'https://raw.gitcode.com/gh_mirrors/ka/KazumiRules/raw/main/';
 
   /// 在线升级
+  /// 用列表接口而不是 /releases/latest：kazoomi 的 tag 形如 `kazoomi-a1`，
+  /// 不是 semver，GitHub 的 latest 接口会直接 404。
   static const String latestApp =
-      'https://api.github.com/repos/XiaoC-pro/kazoomi/releases/latest';
+      'https://api.github.com/repos/XiaoC-pro/kazoomi/releases?per_page=10';
 
   /// Bangumi 镜像测试后端
   static const String bangumiMirrorDomain = 'https://api.kazumi.fyi';
