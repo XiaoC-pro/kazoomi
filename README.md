@@ -36,6 +36,11 @@ kazoomi 是它的 fork：**只改动播放页侧栏那一页 UI**，在「选集
 
 发行版按 `kazoomi-a1`、`kazoomi-a2`、`kazoomi-a3` … 递增命名，对应的应用内版本号为 `1.0.0-aN`。
 
+| 版本 | 内容 |
+| --- | --- |
+| `kazoomi-a1` | 播放页侧栏新增「一起看」，接入 Syncplay（公共服务器 / 本机开房） |
+| `kazoomi-a2` | 关闭上游自动更新与更新弹窗；图标换成白底 + 黑色 Z；界面可见文案统一为 kazoomi |
+
 ## 支持平台
 
 - **Windows 10 及以上**：kazoomi 只发布 Windows x64 便携版（`kazoomi-aN-windows-x64.zip`）。
