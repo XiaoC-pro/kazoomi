@@ -169,12 +169,27 @@ class AutoUpdater {
   }
 
   Future<Map<String, dynamic>> _latestRelease() async {
-    final raw = await _downloadClient.getPlain(ApiEndpoints.latestAppMirror);
-    final data = json.decode(raw);
-    if (data is! Map) {
-      throw Exception('Invalid update response');
+    Map<String, dynamic>? data;
+    try {
+      // kazoomi 自己的 Release 是唯一权威版本源。
+      final raw = await _downloadClient.getPlain(ApiEndpoints.latestApp);
+      final decoded = json.decode(raw);
+      if (decoded is Map) {
+        data = Map<String, dynamic>.from(decoded);
+      }
+    } catch (_) {
+      data = null;
     }
-    return Map<String, dynamic>.from(data);
+    if (data == null || data['tag_name'] == null) {
+      // GitHub 直连失败时再退回镜像，但镜像版本号可能不是 kazoomi 的。
+      final raw = await _downloadClient.getPlain(ApiEndpoints.latestAppMirror);
+      final decoded = json.decode(raw);
+      if (decoded is! Map) {
+        throw Exception('Invalid update response');
+      }
+      data = Map<String, dynamic>.from(decoded);
+    }
+    return data;
   }
 
   Future<void> autoCheckForUpdates() async {
