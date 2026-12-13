@@ -81,6 +81,9 @@ class _HostedClient {
   bool joined = false;
   double lastLatencyCalculation = 0;
   DateTime? lastStateAt;
+  /// Consecutive out-of-sync reports; two in a row are needed before this member
+  /// may take the room clock over from whoever is playing.
+  int driftStrikes = 0;
   String buffer = '';
 
   bool get isInRoom => username.isNotEmpty && roomName.isNotEmpty && joined;
@@ -108,6 +111,15 @@ class _HostedRoom {
   /// one pressed pause would otherwise flip-flop the room several times a
   /// second, which shows up as "视频一直在被对方暂停".
   DateTime lastPauseFlipAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Whoever performed the last deliberate action (seek / pause / play) owns
+  /// the room for a short window. Everyone has the same weight: the window
+  /// belongs to the last actor, not to the host and not to the fastest link.
+  /// Without it the newest "position report" always won, so a peer whose player
+  /// lagged behind the seek dragged the room back and the person dragging the
+  /// progress bar could never make it stick.
+  String lastActor = '';
+  DateTime lastActorAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// Throttles redundant broadcasts (repeated identical State messages).
   DateTime lastBroadcastAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -508,12 +520,19 @@ class HostedSyncplayServer {
     }
     client.lastStateAt = DateTime.now();
     final double position = (playstate['position'] as num?)?.toDouble() ?? 0;
-    final bool paused = playstate['paused'] as bool? ?? true;
+    final bool heartbeat = playstate['heartbeat'] == true;
+    // A heartbeat never carries pause intent; only a real action may flip the
+    // room. Otherwise a peer whose player ignored a remote pause keeps pushing
+    // "still playing" once a second and undoes the pause of the person who
+    // pressed it.
+    final bool paused =
+        heartbeat ? room.paused : (playstate['paused'] as bool? ?? room.paused);
     final bool doSeek = playstate['doSeek'] as bool? ?? false;
     final DateTime now = DateTime.now();
     final double expected = room.positionAt(now);
     final bool pausedChanged = paused != room.paused;
-    final bool drift = (position - expected).abs() > 1.0;
+    final bool isActor = doSeek || pausedChanged;
+
     if (pausedChanged &&
         now.difference(room.lastPauseFlipAt).inMilliseconds < 700) {
       // Someone just flipped the pause state; a flip in the opposite direction
@@ -521,11 +540,38 @@ class HostedSyncplayServer {
       // a fresh press. Ignoring it keeps the room from oscillating.
       return;
     }
-    if (!pausedChanged && !drift && !doSeek) {
+
+    if (isActor) {
+      // Deliberate seek / pause / play: apply immediately and hand this member
+      // the room for the next moment.
+      room.apply(newPosition: position, newPaused: paused, by: client.username);
+      room.lastActor = client.username;
+      room.lastActorAt = now;
+      client.driftStrikes = 0;
+      _broadcastState(room, doSeek: true);
       return;
     }
-    room.apply(newPosition: position, newPaused: paused, by: client.username);
-    _broadcastState(room, doSeek: drift || doSeek);
+
+    // Plain position report.
+    final bool drift = (position - expected).abs() > 1.0;
+    if (!drift) {
+      client.driftStrikes = 0;
+      return;
+    }
+    if (now.difference(room.lastActorAt).inMilliseconds < 1500) {
+      // The member who just acted is still settling (seek + buffer). Their
+      // decision stands; a report from anyone else may not yank the room back.
+      return;
+    }
+    // Two consecutive out-of-sync reports before taking the room over, so a
+    // single jittery sample cannot steal control from whoever is playing.
+    client.driftStrikes = client.driftStrikes + 1;
+    if (client.driftStrikes < 2) {
+      return;
+    }
+    client.driftStrikes = 0;
+    room.apply(newPosition: position, newPaused: room.paused, by: client.username);
+    _broadcastState(room);
   }
 
   void _tick() {

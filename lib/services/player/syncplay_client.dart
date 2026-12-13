@@ -73,6 +73,12 @@ class StateMessage extends SyncplayMessage {
   double? latencyCalculation;
   final double clientRtt;
 
+  /// True for the once-a-second position report. A heartbeat carries *no
+  /// intent*: it must never move the room's pause state, otherwise a peer whose
+  /// player did not apply a remote pause keeps flipping the room back to
+  /// "playing" and the pause appears to be ignored.
+  final bool heartbeat;
+
   StateMessage({
     required this.position,
     required this.paused,
@@ -83,6 +89,7 @@ class StateMessage extends SyncplayMessage {
     required this.clientLatencyCalculation,
     this.latencyCalculation,
     this.clientRtt = 0.0,
+    this.heartbeat = false,
   });
 
   @override
@@ -104,6 +111,7 @@ class StateMessage extends SyncplayMessage {
             'paused': paused,
             if (setBy != null) 'setBy': setBy,
             'doSeek': doSeek,
+            if (heartbeat) 'heartbeat': true,
           },
         },
       };
@@ -386,12 +394,13 @@ class SyncplayClient {
         room: _currentRoom ?? ''));
   }
 
-  Future<void> sendSyncPlaySyncRequest({bool? doSeek}) {
+  Future<void> sendSyncPlaySyncRequest({bool? doSeek, bool heartbeat = false}) {
     return _sendState(
       position: _currentPositon,
       paused: _isPaused,
       doSeek: doSeek,
       stateChange: true,
+      heartbeat: heartbeat,
     );
   }
 
@@ -903,7 +912,8 @@ class SyncplayClient {
       {double? position,
       bool? paused,
       bool? doSeek,
-      bool stateChange = false}) {
+      bool stateChange = false,
+      bool heartbeat = false}) {
     int? clientArck;
     int? serverAck;
     if (stateChange) {
@@ -926,6 +936,7 @@ class SyncplayClient {
       clientAck: clientArck,
       serverAck: serverAck,
       doSeek: doSeek,
+      heartbeat: heartbeat,
     ));
   }
 

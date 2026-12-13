@@ -403,7 +403,7 @@ abstract class _PlayerSyncPlayController with Store {
         return;
       }
       setCurrentPosition();
-      _runBestEffortSync(client.sendSyncPlaySyncRequest);
+      _runBestEffortSync(() => client.sendSyncPlaySyncRequest(heartbeat: true));
     });
   }
 
