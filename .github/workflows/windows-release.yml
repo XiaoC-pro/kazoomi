@@ -31,6 +31,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 准备 unzip（Windows runner 的 Git Bash 里没有 unzip，flutter-action 需要它）
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+            'C:\ProgramData\chocolatey\bin' | Out-File -FilePath $env:GITHUB_PATH -Append
+            $env:PATH = "C:\ProgramData\chocolatey\bin;$env:PATH"
+          }
+          Get-Command unzip | Select-Object Source
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
