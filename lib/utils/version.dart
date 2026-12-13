@@ -1,11 +1,13 @@
 import 'dart:math';
 
-/// Maps kazoomi pre-release tags (`a1`, `a2`, ...) so that
-/// `1.0.0-a2+2` is considered older than `kazoomi-a3`.
+/// Maps kazoomi pre-release tags (`a1`, `a2`, ... then `b1`, `b2`, ...) so that
+/// `1.0.0-b1+5` is considered newer than `1.0.0-a4+4`.
 int? _alphaNumber(String version) {
-  final match = RegExp(r'a(\d+)').firstMatch(version);
+  final match = RegExp(r'(?:^|[-+.])([a-z])(\d+)').firstMatch(version);
   if (match == null) return null;
-  return int.tryParse(match.group(1)!);
+  final letter = match.group(1)!.codeUnitAt(0) - 96; // a=1, b=2, ...
+  final number = int.tryParse(match.group(2)!) ?? 0;
+  return letter * 1000 + number;
 }
 
 bool needUpdate(String localVersion, String remoteVersion) {
