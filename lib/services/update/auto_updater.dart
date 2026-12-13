@@ -205,7 +205,11 @@ class AutoUpdater {
     return null;
   }
 
+  /// kazoomi：上游的原生自动更新与更新弹窗一律关闭，只保留设置页里的手动检查。
+  static const bool autoUpdateEnabled = false;
+
   Future<void> autoCheckForUpdates() async {
+    if (!autoUpdateEnabled) return;
     final autoUpdate = GStorage.getSetting(SettingsKeys.autoUpdate);
     if (!autoUpdate) return;
 

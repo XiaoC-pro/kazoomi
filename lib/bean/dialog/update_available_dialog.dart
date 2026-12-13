@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:kazumi/bean/dialog/dialog.dart';
 import 'package:kazumi/bean/settings/settings_dropdown_tile.dart';
 import 'package:kazumi/bean/settings/settings_list.dart';
@@ -73,7 +73,7 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
               if (_type.installsInPlace)
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
-                  child: Text('下载完成后，Kazumi 将自动更新并重新启动。'),
+                  child: Text('下载完成后，kazoomi 将自动更新并重新启动。'),
                 ),
             ],
             if (widget.onDisableAutoUpdateChanged != null) ...[

@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 
 import 'package:tray_manager/tray_manager.dart';
 
@@ -19,7 +19,7 @@ class TrayService {
     _iconSet = true;
 
     if (!Platform.isLinux) {
-      await trayManager.setToolTip('Kazumi');
+      await trayManager.setToolTip('kazoomi');
     }
 
     Menu trayMenu = Menu(items: [

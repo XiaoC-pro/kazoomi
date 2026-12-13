@@ -60,7 +60,8 @@ class SettingsKeys {
   );
   static const autoUpdate = SettingKey<bool>(
     _SettingBoxKey.autoUpdate,
-    true,
+    // kazoomi：默认关闭原生自动更新，避免启动时弹上游版本提示。
+    false,
     group: SettingGroup.update,
   );
   static const checkPluginUpdateOnStartup = SettingKey<bool>(
