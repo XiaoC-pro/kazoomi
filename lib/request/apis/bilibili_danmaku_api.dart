@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:kazumi/modules/danmaku/danmaku_module.dart';
@@ -252,19 +255,51 @@ class BilibiliDanmakuApi {
   }
 
   /// Pull the danmaku xml of one cid and convert it into DanmakuEntry list.
+  ///
+  /// `comment.bilibili.com` answers `Content-Encoding: deflate` with a **raw**
+  /// deflate stream (no zlib header), which Dart's HttpClient does not undo, so
+  /// the payload is fetched as bytes and inflated here.
   static Future<List<DanmakuEntry>> danmakuByCid(int cid) async {
     try {
       final resp = await _get(
         '$_commentHost/$cid.xml',
-        responseType: ResponseType.plain,
+        responseType: ResponseType.bytes,
       );
-      final xml = resp.data;
-      if (xml is! String || xml.isEmpty) {
+      final xml = _inflateXml(resp.data);
+      if (xml.isEmpty) {
         return const [];
       }
       return parseDanmakuXml(xml);
     } on DioException catch (e) {
       throw _wrap(e, 'bilibili danmaku failed');
+    }
+  }
+
+  static String _inflateXml(dynamic payload) {
+    List<int>? bytes;
+    if (payload is List<int>) {
+      bytes = payload;
+    } else if (payload is String) {
+      // Already decoded by the transport.
+      return payload;
+    }
+    if (bytes == null || bytes.isEmpty) {
+      return '';
+    }
+    try {
+      if (bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
+        return utf8.decode(GZipCodec().decode(bytes), allowMalformed: true);
+      }
+      if (bytes.length > 2 && bytes[0] == 0x78) {
+        return utf8.decode(ZLibCodec().decode(bytes), allowMalformed: true);
+      }
+      return utf8.decode(
+        ZLibCodec(raw: true).decode(bytes),
+        allowMalformed: true,
+      );
+    } catch (_) {
+      // Not compressed after all.
+      return utf8.decode(bytes, allowMalformed: true);
     }
   }
 
