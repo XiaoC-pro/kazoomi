@@ -3,6 +3,7 @@
 import 'package:canvas_danmaku/canvas_danmaku.dart' as canvas;
 import 'package:kazumi/modules/danmaku/danmaku_module.dart';
 import 'package:kazumi/pages/download/download_controller.dart';
+import 'package:kazumi/request/apis/bilibili_danmaku_api.dart';
 import 'package:kazumi/request/apis/danmaku_api.dart';
 import 'package:kazumi/services/logging/logger.dart';
 import 'package:kazumi/services/storage/storage.dart';
@@ -139,8 +140,9 @@ abstract class _PlayerDanmakuController with Store {
   Future<DanmakuLoadResult> fetchDanmaku(
     int bangumiId,
     String pluginName,
-    int episode,
-  ) async {
+    int episode, {
+    String bangumiName = '',
+  }) async {
     if (isLocalPlayback()) {
       return await _fetchCachedDanmaku(
         bangumiId,
@@ -148,10 +150,63 @@ abstract class _PlayerDanmakuController with Store {
         episode,
       );
     }
-    return await _fetchDanDanmakuByBgmBangumiID(
+    final primary = await _fetchDanDanmakuByBgmBangumiID(
       bangumiId,
       episode,
     );
+    if (primary.hasDanmakus) {
+      return primary;
+    }
+    // DanDanPlay needs build-time credentials; use the public bilibili comments as fallback.
+    final fallback = await _fetchBiliBiliDanmakuByTitle(
+      primary.bangumiID,
+      bangumiName,
+      episode,
+    );
+    return fallback.hasDanmakus ? fallback : primary;
+  }
+
+  // Resolve cid by anime title + episode number, then pull comment.bilibili.com danmaku.
+  Future<DanmakuLoadResult> _fetchBiliBiliDanmakuByTitle(
+    int bgmBangumiID,
+    String bangumiName,
+    int episode,
+  ) async {
+    if (bangumiName.trim().isEmpty) {
+      return DanmakuLoadResult.failed(bangumiID: bgmBangumiID);
+    }
+    try {
+      final seasons = await BilibiliDanmakuApi.searchSeason(bangumiName);
+      if (seasons.isEmpty) {
+        KazumiLogger().i('Danmaku: no bilibili season for "$bangumiName"');
+        return DanmakuLoadResult.failed(bangumiID: bgmBangumiID);
+      }
+      final episodes =
+          await BilibiliDanmakuApi.seasonEpisodes(seasons.first.seasonId);
+      if (episodes.isEmpty) {
+        return DanmakuLoadResult.failed(bangumiID: bgmBangumiID);
+      }
+      final matched = episodes.where((e) => e.index == episode).toList();
+      final target = matched.isNotEmpty
+          ? matched.first
+          : (episode > 0 && episode <= episodes.length
+              ? episodes[episode - 1]
+              : episodes.first);
+      final danmakus = await BilibiliDanmakuApi.danmakuByCid(target.cid);
+      KazumiLogger().i(
+        'Danmaku: bilibili fallback cid=${target.cid} count=${danmakus.length}',
+      );
+      if (danmakus.isEmpty) {
+        return DanmakuLoadResult.failed(bangumiID: bgmBangumiID);
+      }
+      return DanmakuLoadResult.success(
+        danmakus: danmakus,
+        bangumiID: bgmBangumiID,
+      );
+    } catch (e) {
+      KazumiLogger().w('Danmaku: bilibili fallback failed', error: e);
+      return DanmakuLoadResult.failed(bangumiID: bgmBangumiID);
+    }
   }
 
   @action
@@ -334,3 +389,4 @@ abstract class _PlayerDanmakuController with Store {
         .updateOption(canvasController.option.copyWith(duration: duration));
   }
 }
+

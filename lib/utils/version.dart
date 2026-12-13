@@ -1,6 +1,7 @@
 import 'dart:math';
 
-/// 匹配 kazoomi 的 `a1` / `a2` 预发布序号，例如 `1.0.0-a1+1` 与 `kazoomi-a2`。
+/// Maps kazoomi pre-release tags (`a1`, `a2`, ...) so that
+/// `1.0.0-a2+2` is considered older than `kazoomi-a3`.
 int? _alphaNumber(String version) {
   final match = RegExp(r'a(\d+)').firstMatch(version);
   if (match == null) return null;
@@ -11,7 +12,7 @@ bool needUpdate(String localVersion, String remoteVersion) {
   final localAlpha = _alphaNumber(localVersion);
   final remoteAlpha = _alphaNumber(remoteVersion);
   if (localAlpha != null && remoteAlpha != null) {
-    // kazoomi 的版本号是 1.0.0-aN，序号越大越新。
+    // kazoomi versions look like 1.0.0-aN; the bigger N is the newer build.
     return remoteAlpha > localAlpha;
   }
 
@@ -34,7 +35,8 @@ bool needUpdate(String localVersion, String remoteVersion) {
   return false;
 }
 
-/// 取版本段里的前导数字，遇到 `-`、`+` 或非数字字符即停止，避免格式异常时抛异常。
+/// Takes the leading digits of one version segment and stops at `-`, `+` or
+/// any non digit, so an unexpected format never throws.
 int _numericSegment(String segment) {
   final match = RegExp(r'^\d+').firstMatch(segment);
   if (match == null) return 0;
