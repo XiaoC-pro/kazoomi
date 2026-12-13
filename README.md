@@ -38,9 +38,8 @@ kazoomi 是它的 fork：**只改动播放页侧栏那一页 UI**，在「选集
 
 ## 支持平台
 
-- Windows 10 及以上（主要构建目标）
-- Android 10 及以上
-- MacOS 10.15 及以上 / Linux / iOS / HarmonyOS 沿用上游代码
+- **Windows 10 及以上**：kazoomi 只发布 Windows x64 便携版（`kazoomi-aN-windows-x64.zip`）。
+- 其余平台（Android / macOS / Linux / iOS / HarmonyOS）沿用上游 Kazumi 代码，本 fork 不再构建、也不再发布。
 
 ## 构建
 
