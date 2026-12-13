@@ -133,6 +133,10 @@ class BilibiliDanmakuApi {
             headers: _headers(),
             responseType: responseType,
             validateStatus: (_) => true,
+            // bangumi/pgc 接口偶发 5s+，用默认超时会直接被判失败
+            connectTimeout: const Duration(seconds: 15),
+            receiveTimeout: const Duration(seconds: 25),
+            sendTimeout: const Duration(seconds: 15),
           ),
         );
         final status = resp.statusCode ?? 0;
