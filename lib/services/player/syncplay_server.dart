@@ -104,6 +104,14 @@ class _HostedRoom {
   double duration = 0;
   int size = 0;
 
+  /// Guards against pause ping-pong: two clients that both believe the other
+  /// one pressed pause would otherwise flip-flop the room several times a
+  /// second, which shows up as "视频一直在被对方暂停".
+  DateTime lastPauseFlipAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Throttles redundant broadcasts (repeated identical State messages).
+  DateTime lastBroadcastAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   double positionAt(DateTime now) {
     if (paused) {
       return position;
@@ -118,6 +126,9 @@ class _HostedRoom {
     required bool newPaused,
     required String by,
   }) {
+    if (newPaused != paused) {
+      lastPauseFlipAt = DateTime.now();
+    }
     position = newPosition < 0 ? 0 : newPosition;
     paused = newPaused;
     setBy = by;
@@ -503,6 +514,13 @@ class HostedSyncplayServer {
     final double expected = room.positionAt(now);
     final bool pausedChanged = paused != room.paused;
     final bool drift = (position - expected).abs() > 1.0;
+    if (pausedChanged &&
+        now.difference(room.lastPauseFlipAt).inMilliseconds < 700) {
+      // Someone just flipped the pause state; a flip in the opposite direction
+      // arriving inside the echo window is the other player reacting to it, not
+      // a fresh press. Ignoring it keeps the room from oscillating.
+      return;
+    }
     if (!pausedChanged && !drift && !doSeek) {
       return;
     }
@@ -525,19 +543,27 @@ class HostedSyncplayServer {
         if (client.roomName != room.name || !client.joined) {
           continue;
         }
-        // A member that stopped reporting (paused locally, stalled, just
-        // joined) gets a forced seek so it lands back on the room clock
-        // instead of drifting away silently.
+        // A member that stopped reporting while the room is *playing* gets a
+        // forced seek so it lands back on the room clock. While the room is
+        // paused, silence is the normal state - forcing a seek there made both
+        // players keep re-seeking to the same frozen position, which surfaces
+        // as "视频一直在被暂停".
         final DateTime? last = client.lastStateAt;
         final bool silent =
             last == null || now.difference(last).inMilliseconds > 2500;
-        client.send(_stateMessage(room, client, now, doSeek: silent));
+        client.send(
+            _stateMessage(room, client, now, doSeek: silent && !room.paused));
       }
     }
   }
 
   void _broadcastState(_HostedRoom room, {bool doSeek = false}) {
     final DateTime now = DateTime.now();
+    if (!doSeek &&
+        now.difference(room.lastBroadcastAt).inMilliseconds < 350) {
+      return;
+    }
+    room.lastBroadcastAt = now;
     for (final client in _clients) {
       if (client.roomName != room.name || !client.joined) {
         continue;

@@ -670,12 +670,20 @@ class SyncplayClient {
           'fd': _fd,
         });
       }
-      _runInBackground(
-        _sendState(
-          position: _currentPositon,
-          paused: _isPaused,
-        ),
-      );
+      if (json['State'].containsKey('ignoringOnTheFly')) {
+        // Only answer when the server explicitly asked for an acknowledgement.
+        // kazoomi fix: upstream echoed a State back on *every* incoming State,
+        // which ping-pongs with the server broadcast (client -> server -> room
+        // -> all clients -> echo -> ...). On a two-person room that storms the
+        // room with alternating `paused` updates, so both sides keep showing
+        // "对方暂停了" while nobody touched anything.
+        _runInBackground(
+          _sendState(
+            position: _currentPositon,
+            paused: _isPaused,
+          ),
+        );
+      }
       return;
     }
     if (json.containsKey('Set')) {

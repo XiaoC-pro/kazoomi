@@ -314,6 +314,7 @@ abstract class _PlayerSyncPlayController with Store {
                 KazumiDialog.showToast(
                     message: 'SyncPlay: ${message['setBy'] ?? 'unknown'} 暂停了播放',
                     duration: const Duration(seconds: 3));
+                _lastRemoteApplyAt = DateTime.now();
                 pause(enableSync: false);
               }
             } else {
@@ -321,6 +322,7 @@ abstract class _PlayerSyncPlayController with Store {
                 KazumiDialog.showToast(
                     message: 'SyncPlay: ${message['setBy'] ?? 'unknown'} 开始了播放',
                     duration: const Duration(seconds: 3));
+                _lastRemoteApplyAt = DateTime.now();
                 play(enableSync: false);
               }
             }
@@ -332,8 +334,9 @@ abstract class _PlayerSyncPlayController with Store {
                       700) ||
                   message['doSeek']) &&
               duration().inMilliseconds > 0) {
-        KazumiLogger().i(
-            'SyncPlay: correcting drift ${(playerPosition().inMilliseconds - (message['calculatedPositon'].toDouble() * 1000).toInt())}ms');
+            KazumiLogger().i(
+                'SyncPlay: correcting drift ${(playerPosition().inMilliseconds - (message['calculatedPositon'].toDouble() * 1000).toInt())}ms');
+            _lastRemoteApplyAt = DateTime.now();
             seek(
                 Duration(
                     milliseconds:
@@ -371,6 +374,12 @@ abstract class _PlayerSyncPlayController with Store {
 
   Timer? _stateTicker;
 
+  /// Timestamp of the last state we applied *because the room told us to*.
+  /// Right after a remote pause/seek the local player is still settling, so the
+  /// ticker stays quiet for a moment instead of pushing our half-applied state
+  /// back into the room (that push is what used to bounce "暂停" back and forth).
+  DateTime _lastRemoteApplyAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   /// Pushes the *local* playback position to the room once a second while
   /// playing. Upstream only echoed the room position back on every incoming
   /// State, so a client whose own player drifted (buffering, slow seek) never
@@ -385,6 +394,9 @@ abstract class _PlayerSyncPlayController with Store {
         return;
       }
       if (!playing()) {
+        return;
+      }
+      if (DateTime.now().difference(_lastRemoteApplyAt).inMilliseconds < 1200) {
         return;
       }
       setCurrentPosition();
